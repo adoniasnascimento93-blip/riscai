@@ -187,7 +187,7 @@ async function startRoomPresence(){
    registering=true;
    try{
     stage='registrando desconexão automática';
-    try{await presenceRef.onDisconnect().remove()}catch(disconnectError){throw Error('Caminho recusado ('+presenceRef.toString()+'): '+(disconnectError?.message||disconnectError))}
+    try{await presenceRef.onDisconnect().remove()}catch(disconnectError){throw Error('Falha original no onDisconnect em roomPresence/'+safeCode+'/'+safeUid+': '+(disconnectError?.code||'sem código')+' — '+(disconnectError?.message||String(disconnectError)))}
     if((await connectedRef.get()).val()===true){
      stage='registrando jogador online';
      await presenceRef.set({connectedAt:firebase.database.ServerValue.TIMESTAMP});
