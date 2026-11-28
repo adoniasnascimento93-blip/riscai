@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Riscai — desenhe, adivinhe e divirta-se!</title>
+<style>
+:root{--bg:#101426;--panel:#1b2340;--panel2:#242e50;--ink:#f6f7ff;--muted:#aab3d1;--pink:#ff5da2;--cyan:#51e0d0;--yellow:#ffd166}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0,#26345e 0,transparent 35%),var(--bg);color:var(--ink);font:16px system-ui,Segoe UI,sans-serif;min-height:100vh}
+button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12px 18px;background:linear-gradient(110deg,var(--pink),#9b69ff);color:white;font-weight:800;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:var(--panel2)}.wrap{max-width:1100px;margin:auto;padding:24px}.brand{text-align:center;padding:28px 0 18px}.logo{font-size:clamp(48px,9vw,82px);font-weight:1000;letter-spacing:-5px;line-height:1;color:var(--yellow);text-shadow:4px 5px 0 #a94b9a}.brand p{color:var(--muted);margin:12px}.panel{background:rgba(27,35,64,.94);border:1px solid #39466c;border-radius:20px;padding:22px;box-shadow:0 16px 40px #0003}.hidden{display:none!important}.home{max-width:520px;margin:10px auto;display:grid;gap:14px}.field{display:grid;gap:7px}.field label{font-size:13px;color:var(--muted);font-weight:700}.field input,.field textarea{width:100%;background:#10172c;border:1px solid #455276;border-radius:11px;padding:13px;color:white;outline:none}.field input:focus,.field textarea:focus{border-color:var(--cyan)}.actions{display:flex;gap:10px;flex-wrap:wrap}.actions>*{flex:1}.hint{font-size:13px;color:var(--muted);line-height:1.5}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}.top strong{color:var(--yellow);font-size:22px}.gamegrid{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px}.boardbox{min-width:0}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.toolbar button{padding:8px 12px}.toolbar input[type=color]{width:40px;height:36px;border:0;background:none}.toolbar input[type=range]{width:90px}.canvaswrap{background:white;border-radius:14px;overflow:hidden;touch-action:none}.canvaswrap canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair}.side{display:grid;gap:12px;align-content:start}.players,.chat{background:#131b33;border-radius:14px;padding:14px}.players h3,.chat h3{margin:0 0 10px}.player{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #303b5e;font-size:14px}.chatlog{height:260px;overflow:auto;font-size:14px;display:flex;flex-direction:column;gap:8px;margin-bottom:10px}.msg{overflow-wrap:anywhere}.msg b{color:var(--cyan)}.chatentry{display:flex;gap:6px}.chatentry input{min-width:0;flex:1;background:#0e1529;border:1px solid #455276;border-radius:9px;padding:10px;color:white}.status{text-align:center;color:var(--yellow);font-weight:800;margin:8px 0 14px}.word{font-size:22px;color:var(--cyan);font-weight:900}.small{font-size:12px;color:var(--muted)}.notice{padding:12px;border-radius:12px;background:#2a3150;color:#dce4ff;margin:10px 0}.footer{text-align:center;color:#7985aa;font-size:12px;padding:28px}.modal{position:fixed;inset:0;background:#050817dd;display:grid;place-items:center;padding:18px;z-index:5}.modal .panel{width:min(600px,100%)}@media(max-width:760px){.gamegrid{grid-template-columns:1fr}.side{grid-template-columns:1fr}.chatlog{height:180px}.wrap{padding:14px}.panel{padding:16px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="brand"><div class="logo">RISCAI!</div><p>Desenhe. Adivinhe. Dê boas risadas! 🎨</p></header>
+<section id="home" class="panel home">
+<div class="field"><label>SEU APELIDO</label><input id="nickname" maxlength="18" placeholder="Como quer ser chamado?"></div>
+<div class="actions"><button id="createBtn">＋ Criar sala privada</button></div>
+<div class="field"><label>ENTRAR EM UMA SALA</label><input id="roomCode" maxlength="6" placeholder="Digite o código da sala" style="text-transform:uppercase"></div>
+<button id="joinBtn" class="secondary">Entrar na sala</button>
+<p class="hint">Cada sala aceita até 10 jogadores. Compartilhe o código somente com quem você quer convidar.</p>
+</section>
+<section id="lobby" class="panel hidden">
+<div class="top"><strong>🎉 Sala <span id="lobbyCode"></span></strong><button class="secondary" id="leaveLobby">Sair</button></div>
+<div class="notice">Compartilhe este código com seus amigos para eles entrarem.</div>
+<div class="actions"><button id="copyCode" class="secondary">Copiar código</button><button id="startBtn">Começar partida</button></div>
+<h3>Jogadores (<span id="lobbyCount">0</span>/10)</h3><div id="lobbyPlayers"></div>
+<p class="hint">Somente o criador da sala pode iniciar a partida.</p>
+</section>
+<section id="game" class="panel hidden">
+<div class="top"><strong>RISCAI! <span class="small">Sala <span id="gameCode"></span></span></strong><button id="leaveGame" class="secondary">Sair</button></div>
+<div class="status" id="gameStatus">Aguardando...</div>
+<div class="status">⏱ <span id="timer">60</span>s　 <span id="roundLabel">Rodada 1</span>　 <span id="wordLabel" class="word"></span></div>
+<div class="gamegrid">
+<div class="boardbox">
+<div class="toolbar"><span class="small" id="drawHint">Área de desenho</span><input id="color" type="color" value="#20243a" aria-label="Cor"><input id="size" type="range" min="2" max="24" value="5" aria-label="Espessura"><button class="secondary" id="eraseBtn">Borracha</button><button class="secondary" id="clearBtn">Limpar</button></div>
+<div class="canvaswrap"><canvas id="board" width="900" height="560"></canvas></div>
+</div>
+<aside class="side">
+<div class="players"><h3>🏆 Jogadores</h3><div id="gamePlayers"></div></div>
+<div class="chat"><h3>💬 Palpites</h3><div id="chatlog" class="chatlog"></div><div class="chatentry"><input id="chatInput" maxlength="100" placeholder="Seu palpite..."><button id="sendBtn">Enviar</button></div></div>
+</aside>
+</div>
+</section>
+<div class="footer">Riscai • Jogue com amigos, de qualquer lugar.</div>
+</div>
+<div id="settings" class="modal hidden"><div class="panel"><h2>Conectar o Riscai</h2><p class="hint">Para salas online, conecte um projeto Firebase com Realtime Database. Cole abaixo a configuração Web do seu projeto. Ela não é uma senha.</p><div class="field"><label>CONFIGURAÇÃO FIREBASE (JSON)</label><textarea id="firebaseJson" rows="7" placeholder='{"apiKey":"...","authDomain":"...","databaseURL":"...","projectId":"...","appId":"..."}'></textarea></div><div class="actions" style="margin-top:12px"><button id="saveConfig">Conectar</button><button class="secondary" id="closeSettings">Fechar</button></div><p class="hint" id="configError"></p></div></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+const $=id=>document.getElementById(id);let db,auth,user,roomRef,roomCode,myId,isHost=false,roomData=null,unsub=null,clock=null,strokes=[],drawing=false,currentStroke=null,eraser=false,lastRound=-1;
+const words=['abacaxi','bicicleta','girafa','sorvete','avião','violão',' foguete','cachorro','castelo','pipoca','guarda-chuva','dinossauro','borboleta','computador','estrela','praia','óculos','pizza','tartaruga','microfone'];
+function show(id){['home','lobby','game'].forEach(x=>$(x).classList.toggle('hidden',x!==id))}
+function randomCode(){return Math.random().toString(36).slice(2,7).toUpperCase()}
+function cleanName(){return $('nickname').value.trim().slice(0,18)||'Jogador'}
+function connect(config){if(!window.firebase){throw Error('Não foi possível carregar o Firebase. Verifique sua internet.')}if(!firebase.apps.length)firebase.initializeApp(config);auth=firebase.auth();db=firebase.database();return auth.signInAnonymously().then(c=>{user=c.user;myId=user.uid})}
+function openSettings(){ $('settings').classList.remove('hidden');$('firebaseJson').value=localStorage.getItem('riscaiFirebase')||''}
+function ensureReady(){if(db&&user)return Promise.resolve();openSettings();return Promise.reject(Error('Configure o Firebase para jogar online.'))}
+$('saveConfig').onclick=async()=>{try{const c=JSON.parse($('firebaseJson').value);if(!c.databaseURL)throw Error('Inclua databaseURL na configuração.');$('configError').textContent='Conectando...';await connect(c);localStorage.setItem('riscaiFirebase',JSON.stringify(c));$('settings').classList.add('hidden');$('configError').textContent='Conectado!';}catch(e){$('configError').textContent=e.message}};
+$('closeSettings').onclick=()=>$('settings').classList.add('hidden');
+const saved=localStorage.getItem('riscaiFirebase');if(saved){try{connect(JSON.parse(saved)).catch(openSettings)}catch(e){openSettings()}}else setTimeout(openSettings,500);
+function playerObj(){return {name:cleanName(),score:0,joinedAt:firebase.database.ServerValue.TIMESTAMP}}
+async function createRoom(){await ensureReady();const code=randomCode(),ref=db.ref('rooms/'+code);const snap=await ref.get();if(snap.exists())return createRoom();roomCode=code;roomRef=ref;isHost=true;await ref.set({host:myId,status:'lobby',round:0,players:{[myId]:playerObj()},createdAt:firebase.database.ServerValue.TIMESTAMP});watchRoom();$('lobbyCode').textContent=code;$('gameCode').textContent=code;show('lobby')}
+async function joinRoom(){await ensureReady();const code=$('roomCode').value.trim().toUpperCase();if(!code)throw Error('Digite o código da sala.');const ref=db.ref('rooms/'+code),snap=await ref.get();if(!snap.exists())throw Error('Sala não encontrada.');const data=snap.val();if(data.status!=='lobby')throw Error('Essa partida já começou.');if(Object.keys(data.players||{}).length>=10)throw Error('Sala cheia (10 jogadores).');roomCode=code;roomRef=ref;isHost=false;await ref.child('players/'+myId).set(playerObj());$('lobbyCode').textContent=code;$('gameCode').textContent=code;watchRoom();show('lobby')}
+function watchRoom(){if(unsub)roomRef.off('value',unsub);unsub=snap=>{roomData=snap.val();if(!roomData){alert('A sala foi encerrada.');reset();return}isHost=roomData.host===myId;renderRoom()};roomRef.on('value',unsub)}
+function renderRoom(){if(!roomData)return;const ps=Object.entries(roomData.players||{}).sort((a,b)=>(a[1].joinedAt||0)-(b[1].joinedAt||0));$('lobbyCount').textContent=ps.length;$('lobbyPlayers').innerHTML=ps.map(([id,p])=>'<div class="player"><span>'+esc(p.name)+(id===roomData.host?' 👑':'')+'</span><b>'+ (p.score||0)+' pts</b></div>').join('');$('startBtn').classList.toggle('hidden',!isHost);if(roomData.status==='playing'){show('game');renderGame(ps)}else show('lobby')}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function renderGame(ps){const g=roomData.game||{};$('gameStatus').textContent=g.drawer===myId?'É SUA VEZ DE DESENHAR!':(roomData.players?.[g.drawer]?.name||'Alguém')+' está desenhando';$('roundLabel').textContent='Rodada '+(roomData.round||1);$('wordLabel').textContent=g.drawer===myId?(g.word||'Escolhendo...'):'Adivinhe a palavra!';$('drawHint').textContent=g.drawer===myId?'Desenhe a palavra sem escrever letras':'Observe e tente adivinhar';$('gamePlayers').innerHTML=ps.map(([id,p])=>'<div class="player"><span>'+esc(p.name)+(id===g.drawer?' ✏️':'')+'</span><b>'+(p.score||0)+'</b></div>').join('');const msgs=Object.values(roomData.messages||{}).slice(-60);$('chatlog').innerHTML=msgs.map(m=>'<div class="msg"><b>'+esc(m.name)+':</b> '+esc(m.text)+'</div>').join('');$('chatlog').scrollTop=$('chatlog').scrollHeight;const canDraw=g.drawer===myId;$('color').disabled=!canDraw;$('size').disabled=!canDraw;$('eraseBtn').disabled=!canDraw;$('clearBtn').disabled=!canDraw;if(g.round!==lastRound){lastRound=g.round;strokes=g.strokes||[];redraw()}else if(g.strokes&&g.strokes.length!==strokes.length){strokes=g.strokes;redraw()}if(isHost)startClock(g.endsAt)}
+function startClock(ends){clearInterval(clock);const tick=()=>{const n=Math.max(0,Math.ceil(((ends||Date.now()+60000)-Date.now())/1000));$('timer').textContent=n;if(n===0&&isHost)nextRound()};tick();clock=setInterval(tick,500)}
+function redraw(){const c=$('board'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);for(const s of strokes){if(!s.points?.length)continue;ctx.beginPath();ctx.strokeStyle=s.color;ctx.lineWidth=s.width;ctx.lineCap='round';ctx.lineJoin='round';ctx.moveTo(s.points[0].x,s.points[0].y);s.points.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));ctx.stroke()}}
+function point(e){const r=$('board').getBoundingClientRect();return{x:(e.clientX-r.left)*900/r.width,y:(e.clientY-r.top)*560/r.height}}
+$('board').onpointerdown=e=>{if(roomData?.game?.drawer!==myId)return;drawing=true;const p=point(e);currentStroke={color:eraser?'#ffffff':$('color').value,width:eraser?28:Number($('size').value),points:[p]};strokes.push(currentStroke);$('board').setPointerCapture(e.pointerId);redraw()};
+$('board').onpointermove=e=>{if(!drawing||!currentStroke)return;currentStroke.points.push(point(e));redraw()};
+async function finishStroke(){if(!drawing)return;drawing=false;const s=currentStroke;currentStroke=null;if(s&&roomRef)await roomRef.child('game/strokes').set(strokes.slice(-400)).catch(()=>{})}
+$('board').onpointerup=finishStroke;$('board').onpointercancel=finishStroke;
+$('eraseBtn').onclick=()=>{eraser=!eraser;$('eraseBtn').textContent=eraser?'Borracha ✓':'Borracha'};
+$('clearBtn').onclick=async()=>{if(roomData?.game?.drawer!==myId)return;strokes=[];redraw();await roomRef.child('game/strokes').set([])};
+async function startGame(){if(!isHost)return;const ps=Object.keys(roomData.players||{});if(ps.length<2){alert('Convide pelo menos mais uma pessoa para jogar.');return}await nextRound(true)}
+async function nextRound(first=false){if(!isHost||!roomRef)return;const ps=Object.keys(roomData.players||{});if(!ps.length)return;let round=(roomData.round||0)+ (first?1:1);if(round>ps.length*3){await roomRef.update({status:'finished'});return}const drawer=ps[(round-1)%ps.length],word=words[Math.floor(Math.random()*words.length)].trim();await roomRef.update({round,status:'playing',messages:null,game:{drawer,word,strokes:[],endsAt:Date.now()+60000}})}
+async function sendMessage(){const text=$('chatInput').value.trim();if(!text||!roomRef||!roomData)return;$('chatInput').value='';const g=roomData.game||{};if(g.drawer!==myId&&text.toLocaleLowerCase('pt-BR')===String(g.word||'').toLocaleLowerCase('pt-BR')){const ref=roomRef.child('players/'+myId+'/score');await ref.transaction(v=>(v||0)+10);await roomRef.child('messages').push({name:cleanName(),text:'🎉 Acertou! +10 pontos',at:Date.now()});await roomRef.child('game/endsAt').set(Date.now()+3000);return}await roomRef.child('messages').push({name:cleanName(),text,at:Date.now()})}
+function reset(){if(roomRef&&unsub)roomRef.off('value',unsub);clearInterval(clock);roomRef=null;roomData=null;roomCode=null;unsub=null;show('home')}
+async function leave(){if(roomRef&&myId){await roomRef.child('players/'+myId).remove().catch(()=>{});if(isHost)await roomRef.remove().catch(()=>{})}reset()}
+$('createBtn').onclick=()=>createRoom().catch(e=>alert(e.message));$('joinBtn').onclick=()=>joinRoom().catch(e=>alert(e.message));$('startBtn').onclick=startGame;$('sendBtn').onclick=sendMessage;$('chatInput').onkeydown=e=>{if(e.key==='Enter')sendMessage()};$('leaveLobby').onclick=leave;$('leaveGame').onclick=leave;$('copyCode').onclick=()=>navigator.clipboard.writeText(roomCode).then(()=>$('copyCode').textContent='Copiado!');
+</script></body></html>
