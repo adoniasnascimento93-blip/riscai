@@ -168,31 +168,42 @@ function stopRoomPresence(){if(emptyRoomTimer)clearTimeout(emptyRoomTimer);empty
 async function startRoomPresence(){
  stopRoomPresence();
  const code=roomCode,uid=myId;
- presenceRef=db.ref('roomPresence/'+code+'/'+uid);
- presenceRootRef=db.ref('roomPresence/'+code);
- let registering=false;
- const register=async()=>{
-  if(registering)return;
-  registering=true;
-  try{
-   await presenceRef.onDisconnect().remove();
-   await db.ref('roomMetadata/'+code+'/emptySince').onDisconnect().set(firebase.database.ServerValue.TIMESTAMP);
-   if((await db.ref('.info/connected').get()).val()===true){
-    await presenceRef.set({connectedAt:firebase.database.ServerValue.TIMESTAMP});
-    await db.ref('roomMetadata/'+code+'/emptySince').set(null);
-   }
-  }finally{registering=false}
- };
- connectionUnsub=snap=>{if(snap.val()===true)register().catch(e=>console.warn('Falha ao registrar presença:',e))};
- db.ref('.info/connected').on('value',connectionUnsub);
- // Registra presença e aguarda confirmação antes de permitir que a sala seja
- // considerada vazia ou que outro jogador tente entrar.
- if((await db.ref('.info/connected').get()).val()===true)await register();
- presenceUnsub=snap=>{
-  const online=Object.keys(snap.val()||{});
-  if(online.length)db.ref('roomMetadata/'+code+'/emptySince').set(null).catch(()=>{});
- };
- presenceRootRef.on('value',presenceUnsub);
+ let stage='validando identificação';
+ if(!code||!uid)throw Error('Não foi possível identificar a sala ou o jogador. Atualize a página e tente novamente.');
+ try{
+  stage='preparando caminho de presença';
+  presenceRef=db.ref('roomPresence/'+code+'/'+uid);
+  presenceRootRef=db.ref('roomPresence/'+code);
+  const connectedRef=db.ref('.info/connected');
+  let registering=false;
+  const register=async()=>{
+   if(registering)return;
+   registering=true;
+   try{
+    stage='registrando desconexão automática';
+    await presenceRef.onDisconnect().remove();
+    if((await connectedRef.get()).val()===true){
+     stage='registrando jogador online';
+     await presenceRef.set({connectedAt:firebase.database.ServerValue.TIMESTAMP});
+     stage='atualizando estado da sala';
+     await db.ref('roomMetadata/'+code+'/emptySince').set(null);
+    }
+   }finally{registering=false}
+  };
+  connectionUnsub=snap=>{if(snap.val()===true)register().catch(e=>console.warn('Falha ao registrar presença:',stage,e))};
+  stage='verificando conexão com Firebase';
+  connectedRef.on('value',connectionUnsub);
+  if((await connectedRef.get()).val()===true)await register();
+  presenceUnsub=snap=>{
+   const online=Object.keys(snap.val()||{});
+   if(online.length)db.ref('roomMetadata/'+code+'/emptySince').set(null).catch(e=>console.warn('Falha ao atualizar presença da sala:',e));
+  };
+  stage='ativando monitoramento de presença';
+  presenceRootRef.on('value',presenceUnsub);
+ }catch(e){
+  stopRoomPresence();
+  throw Error('Falha ao '+stage+': '+(e?.message||e));
+ }
 }
 
 function startRoomList(){const refs=[db.ref('rooms'),db.ref('roomPresence'),db.ref('roomMetadata'),db.ref('roomSlots')];let rooms={},presence={},metadata={},slots={};const render=()=>{const host=$('roomList');if(!host)return;const entries=Object.entries(rooms).filter(([code,data])=>data?.schemaVersion===2&&['lobby','waiting','playing'].includes(data.status)).sort((a,b)=>Number(metadata[a[0]]?.slot||99)-Number(metadata[b[0]]?.slot||99));$('roomTotal').textContent=entries.length+'/6 salas';if(!entries.length){host.innerHTML='<p class="hint">Nenhuma sala online no momento. Seja o primeiro a criar uma!</p>';return}host.innerHTML=entries.map(([code,data])=>{const count=Object.keys(data.players||{}).length;const full=count>=20;const label=esc(data.roomName||metadata[code]?.label||'Sala');const state=data.status==='playing'?'Partida em andamento':data.status==='waiting'?'Aguardando jogadores':'Aguardando início';return '<div class="room-card"><div class="room-card-top"><div><strong>'+label+'</strong><div class="small">'+state+'</div></div><span class="room-count '+(full?'full':'')+'">'+count+'/20</span></div><button class="room-enter" data-room="'+code+'" '+(full?'disabled':'')+'>'+(full?'SALA LOTADA':'ENTRAR NA SALA')+'</button></div>'}).join('');host.querySelectorAll('[data-room]').forEach(btn=>btn.onclick=()=>{if(!requireNickname())return;localStorage.setItem('riscaiNickname',cleanName());joinRoom(btn.dataset.room).catch(e=>alert(e.message))})};const handlers=[v=>{rooms=v||{};render()},v=>{presence=v||{};render()},v=>{metadata=v||{};render()},v=>{slots=v||{};render()}];refs.forEach((ref,i)=>{ref.on('value',snap=>handlers[i](snap.val()));roomListUnsubs.push(()=>ref.off('value',handlers[i]))});cleanupExpiredRooms().catch(e=>console.warn('Migração/limpeza de salas:',e));setInterval(()=>cleanupExpiredRooms().catch(()=>{}),30000)}
