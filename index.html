@@ -172,7 +172,112 @@ async function startRoomPresence(){
   // /.info/connected nem de onDisconnect(), evitando o caminho especial.
   const code=String(roomCode??'').trim();
   const uid=String(myId??'').trim();
-  const invalidKey=value=>!value||/[.#$\\[\\]\\/]/.test(value);
+  const invalidKey=value=>!value||['.','#','
+
+  if(invalidKey(code)||invalidKey(uid)){
+    throw Error('Identificador inválido para presença. Sala: '+JSON.stringify(code)+'; jogador: '+JSON.stringify(uid));
+  }
+
+  let etapa='montar referência da presença';
+  try{
+    presenceRootRef=db.ref('roomPresence').child(code);
+    presenceRef=presenceRootRef.child(uid);
+
+    const metadataRef=db.ref('roomMetadata').child(code);
+    let writing=false;
+
+    const publish=async()=>{
+      if(writing)return;
+      writing=true;
+      try{
+        etapa='gravar presença em roomPresence/'+code+'/'+uid;
+        await presenceRef.set({connectedAt:Date.now()});
+
+        etapa='atualizar roomMetadata/'+code+'/emptySince';
+        await metadataRef.child('emptySince').set(null);
+      }finally{
+        writing=false;
+      }
+    };
+
+    etapa='publicar primeira presença';
+    await publish();
+
+    etapa='iniciar renovação periódica';
+    emptyRoomTimer=setInterval(()=>{
+      publish().catch(error=>console.error('[RISCAÍ] Falha ao renovar presença:',error));
+    },15000);
+
+    presenceUnsub=snap=>{
+      const now=Date.now();
+      const online=Object.values(snap.val()||{}).filter(v=>
+        Number(v?.connectedAt||0)>now-45000
+      );
+      if(online.length){
+        metadataRef.child('emptySince').set(null).catch(error=>
+          console.warn('[RISCAÍ] Falha ao atualizar estado da sala:',error)
+        );
+      }
+    };
+
+    etapa='observar presença da sala';
+    presenceRootRef.on('value',presenceUnsub);
+
+  }catch(error){
+    console.error('[RISCAÍ] Erro em startRoomPresence()',{
+      etapa,roomCode:code,myId:uid,error
+    });
+    stopRoomPresence();
+    throw Error('Falha na presença durante "'+etapa+'": '+error.message);
+  }
+}
+ function startRoomList(){const refs=[db.ref('rooms'),db.ref('roomPresence'),db.ref('roomMetadata'),db.ref('roomSlots')];let rooms={},presence={},metadata={},slots={};const render=()=>{const host=$('roomList');if(!host)return;const entries=Object.entries(rooms).filter(([code,data])=>data?.schemaVersion===2&&['lobby','waiting','playing'].includes(data.status)).sort((a,b)=>Number(metadata[a[0]]?.slot||99)-Number(metadata[b[0]]?.slot||99));$('roomTotal').textContent=entries.length+'/6 salas';if(!entries.length){host.innerHTML='<p class="hint">Nenhuma sala online no momento. Seja o primeiro a criar uma!</p>';return}host.innerHTML=entries.map(([code,data])=>{const count=Object.keys(data.players||{}).length;const full=count>=20;const label=esc(data.roomName||metadata[code]?.label||'Sala');const state=data.status==='playing'?'Partida em andamento':data.status==='waiting'?'Aguardando jogadores':'Aguardando início';return '<div class="room-card"><div class="room-card-top"><div><strong>'+label+'</strong><div class="small">'+state+'</div></div><span class="room-count '+(full?'full':'')+'">'+count+'/20</span></div><button class="room-enter" data-room="'+code+'" '+(full?'disabled':'')+'>'+(full?'SALA LOTADA':'ENTRAR NA SALA')+'</button></div>'}).join('');host.querySelectorAll('[data-room]').forEach(btn=>btn.onclick=()=>{if(!requireNickname())return;localStorage.setItem('riscaiNickname',cleanName());joinRoom(btn.dataset.room).catch(e=>alert(e.message))})};const handlers=[v=>{rooms=v||{};render()},v=>{presence=v||{};render()},v=>{metadata=v||{};render()},v=>{slots=v||{};render()}];refs.forEach((ref,i)=>{ref.on('value',snap=>handlers[i](snap.val()));roomListUnsubs.push(()=>ref.off('value',handlers[i]))});cleanupExpiredRooms().catch(e=>console.warn('Migração/limpeza de salas:',e));setInterval(()=>cleanupExpiredRooms().catch(()=>{}),30000)}
+async function createRoom(){const name=$('roomName').value.trim().replace(/\\s+/g,' ').slice(0,24);if(!name){alert('Digite um nome para sua sala antes de criar.');$('roomName').focus();return}await ensureReady();await cleanupExpiredRooms().catch(()=>{});const ref=db.ref('rooms').push(),code=ref.key;const slot=await reserveRoomSlot(code);try{roomCode=code;roomRef=ref;roomLabel=name;isHost=true;localStorage.setItem('riscaiRoom',code);localStorage.setItem('riscaiNickname',cleanName());await ref.set({schemaVersion:2,host:myId,status:'lobby',round:0,roomName:roomLabel,players:{[myId]:playerObj()},createdAt:firebase.database.ServerValue.TIMESTAMP});await db.ref('roomMetadata/'+code).set({label:roomLabel,slot,emptySince:null});await startRoomPresence();watchRoom();$('lobbyTitle').textContent=roomLabel;$('gameRoomTitle').textContent=roomLabel;show('lobby')}catch(e){await releaseRoomSlot(code).catch(()=>{});throw e}}
+async function joinRoom(code){
+ await ensureReady();
+ const ref=db.ref('rooms/'+code),snap=await ref.get();
+ if(!snap.exists())throw Error('Esta sala não está mais disponível.');
+ const data=snap.val();
+ if(data.schemaVersion!==2)throw Error('Esta sala pertence à versão antiga e foi removida. Atualize a página e escolha uma sala nova.');
+ if(!['lobby','waiting','playing'].includes(data.status))throw Error('Essa sala não está disponível.');
+ // Reivindica presença ANTES de qualquer verificação de sala vazia ou inclusão
+ // do jogador, evitando que a limpeza automática apague a sala durante a entrada.
+ roomCode=code;roomRef=ref;roomLabel=data.roomName||(await db.ref('roomMetadata/'+code+'/label').get()).val()||'Sala';isHost=data.host===myId;
+ await startRoomPresence();
+ await db.ref('roomMetadata/'+code+'/emptySince').set(null);
+ const result=await ref.child('players').transaction(current=>{
+  const players=current&&typeof current==='object'?{...current}:{};
+  if(players[myId]){players[myId]={...players[myId],name:cleanName()};return players}
+  if(Object.keys(players).length>=20)return;
+  players[myId]={name:cleanName(),score:0,joinedAt:Date.now()};return players
+ },undefined,false);
+ if(!result.committed){stopRoomPresence();throw Error('Sala lotada (20 jogadores).')}
+ localStorage.setItem('riscaiRoom',code);localStorage.setItem('riscaiNickname',cleanName());
+ $('lobbyTitle').textContent=roomLabel;$('gameRoomTitle').textContent=roomLabel;watchRoom();show('lobby')
+}
+function watchRoom(){if(unsub)roomRef.off('value',unsub);if(liveRef){if(liveMetaUnsub)liveRef.child('meta').off('value',liveMetaUnsub);if(livePointsUnsub)liveRef.child('batches').off('child_added',livePointsUnsub)}liveRef=db.ref('liveDrawings/'+roomCode);liveStroke=null;liveMetaUnsub=snap=>{const meta=snap.val();if(!meta){liveStroke=null;liveStrokeId=null;redraw()}else if(meta.strokeId!==liveStrokeId){liveStrokeId=meta.strokeId;liveStroke={color:meta.color,width:meta.width,points:[]}}else if(liveStroke){liveStroke.color=meta.color;liveStroke.width=meta.width}if(roomData?.status==='playing')redraw()};livePointsUnsub=snap=>{const batch=snap.val();if(!batch?.points||batch.owner===myId||!liveStrokeId||batch.strokeId!==liveStrokeId)return;if(!liveStroke)liveStroke={color:'#20243a',width:5,points:[]};liveStroke.points.push(...batch.points);if(roomData?.status==='playing')redraw()};liveRef.child('meta').on('value',liveMetaUnsub);liveRef.child('batches').on('child_added',livePointsUnsub);unsub=snap=>{roomData=snap.val();if(!roomData){alert('A sala foi encerrada.');reset();return}isHost=roomData.host===myId;renderRoom()};roomRef.on('value',unsub)}
+function renderRoom(){if(!roomData)return;$('lobbyTitle').textContent=roomData.roomName||roomLabel;$('gameRoomTitle').textContent=roomData.roomName||roomLabel;const skipRequest=Number(roomData.game?.skipRequestedAt||0);if(isHost&&skipRequest&&skipRequest!==lastSkipRequest){lastSkipRequest=skipRequest;nextRound().catch(e=>console.error('Falha ao atender PULAR:',e))}const ps=Object.entries(roomData.players||{}).sort((a,b)=>(a[1].joinedAt||0)-(b[1].joinedAt||0));$('lobbyCount').textContent=ps.length;$('lobbyPlayers').innerHTML=ps.map(([id,p])=>'<div class="player"><span>'+esc(p.name)+(id===roomData.host?' 👑':'')+'</span><b>'+ (p.score||0)+' pts</b></div>').join('');$('startBtn').classList.toggle('hidden',!isHost);$('startBtn').disabled=roomData.status==='waiting';$('startBtn').textContent=roomData.status==='waiting'?'Aguardando jogador...':'Começar partida';const notice=document.querySelector('#lobby .notice');if(notice)notice.textContent=roomData.status==='waiting'?'Aguardando mais um jogador para iniciar a partida...':'A sala está aberta. Convide outras pessoas pela lista de salas online.';if(roomData.status==='waiting'&&isHost&&ps.length>=2&&!startingRound){startingRound=true;nextRound(true).catch(e=>alert(e.message)).finally(()=>{startingRound=false})}if(roomData.status==='playing'&&ps.length<2){show('lobby');clearInterval(clock);$('timer').textContent='--';$('wordLabel').textContent='';if(isHost&&!startingRound){startingRound=true;roomRef.update({status:'waiting',game:null,messages:null}).finally(()=>{startingRound=false})}return}if(roomData.status==='playing'){show('game');renderGame(ps)}else show('lobby')}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function renderGame(ps){const g=roomData.game||{};$('gameStatus').textContent=g.drawer===myId?'É SUA VEZ DE DESENHAR!':(roomData.players?.[g.drawer]?.name||'Alguém')+' está desenhando';$('roundLabel').textContent='Rodada '+(roomData.round||1);$('wordLabel').textContent=g.drawer===myId?(g.word||'Escolhendo...'):'PISTA: '+(g.category||'Geral').toLocaleUpperCase('pt-BR');$('drawHint').textContent=g.drawer===myId?'Desenhe a palavra sem escrever letras':'Observe e tente adivinhar';$('gamePlayers').innerHTML=ps.map(([id,p])=>'<div class="player"><span>'+esc(p.name)+(id===g.drawer?' ✏️':'')+'</span><b>'+(p.score||0)+'</b></div>').join('');const msgs=Object.values(roomData.messages||{}).slice(-60);$('chatlog').innerHTML=msgs.map(m=>'<div class="msg"><b>'+esc(m.name)+':</b> '+esc(m.text)+'</div>').join('');$('chatlog').scrollTop=$('chatlog').scrollHeight;const canDraw=g.drawer===myId;$('skipBtn').classList.toggle('hidden',!canDraw);$('chatInput').disabled=canDraw;$('sendBtn').disabled=canDraw;$('chatInput').placeholder=canDraw?'Você está desenhando — chat bloqueado':'Seu palpite...';if(canDraw){$('chatInput').value='';$('chatInput').blur()}$('color').disabled=!canDraw;$('size').disabled=!canDraw;$('eraseBtn').disabled=!canDraw;$('pencilBtn').disabled=!canDraw;$('clearBtn').disabled=!canDraw;if(g.clearAt&&g.clearAt!==lastClearAt){lastClearAt=g.clearAt;strokes=[];liveStroke=null;liveStrokeId=null;drawing=false;currentStroke=null;pendingLivePoints=[];redraw()}else if(roomData.round!==lastRound){lastRound=roomData.round;strokes=g.strokes||[];liveStroke=null;liveStrokeId=null;drawing=false;currentStroke=null;redraw()}else if(g.strokes&&JSON.stringify(g.strokes)!==JSON.stringify(strokes)){strokes=g.strokes;redraw()}if(transitionBusy&&g.endsAt!==transitionEndsAt)transitionBusy=false;startClock(g.endsAt)}
+function startClock(ends){clearInterval(clock);const tick=()=>{const n=Math.max(0,Math.ceil(((ends||Date.now()+60000)-Date.now())/1000));$('timer').textContent=n;if(n===0&&isHost)nextRound()};tick();clock=setInterval(tick,500)}
+function redraw(){const c=$('board'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);for(const s of [...strokes,...(liveStroke?[liveStroke]:[])]){if(!s.points?.length)continue;ctx.beginPath();ctx.strokeStyle=s.color;ctx.lineWidth=s.width;ctx.lineCap='round';ctx.lineJoin='round';ctx.moveTo(s.points[0].x,s.points[0].y);s.points.slice(1).forEach(p=>ctx.lineTo(p.x,p.y));ctx.stroke()}}
+function point(e){const r=$('board').getBoundingClientRect();return{x:(e.clientX-r.left)*900/r.width,y:(e.clientY-r.top)*560/r.height}}
+$('board').onpointerdown=e=>{if(roomData?.game?.drawer!==myId)return;drawing=true;updateBrushCursor(e);const p=point(e);currentStroke={color:eraser?'#ffffff':$('color').value,width:eraser?28:Number($('size').value),points:[p]};$('board').setPointerCapture(e.pointerId);liveStroke={...currentStroke,points:[p]};liveStrokeId=String(Date.now())+'_'+Math.random().toString(36).slice(2);pendingLivePoints=[p];liveReady=false;redraw();liveInitPromise=liveRef.set({meta:{strokeId:liveStrokeId,color:currentStroke.color,width:currentStroke.width},batches:{}}).then(()=>{liveReady=true;publishLiveStroke()}).catch(()=>{});};
+$('board').onpointermove=e=>{updateBrushCursor(e);if(!drawing||!currentStroke)return;const p=point(e);currentStroke.points.push(p);pendingLivePoints.push(p);liveStroke=currentStroke;redraw();const now=Date.now();if(now-lastLiveSend>=35){lastLiveSend=now;publishLiveStroke()}};
+function publishLiveStroke(){if(!liveRef||!liveReady||!pendingLivePoints.length||liveWriteBusy)return;const batch=pendingLivePoints.splice(0);liveWriteBusy=true;liveRef.child('batches').push({owner:myId,strokeId:liveStrokeId,points:batch}).catch(()=>{}).finally(()=>{liveWriteBusy=false;if(pendingLivePoints.length)publishLiveStroke()})}
+async function finishStroke(){if(!drawing)return;drawing=false;const s=currentStroke,strokeRound=roomData?.round,strokeDrawer=roomData?.game?.drawer,strokeId=liveStrokeId;currentStroke=null;if(s&&roomRef){strokes.push(s);await liveInitPromise.catch(()=>{});while(liveReady&&(liveWriteBusy||pendingLivePoints.length)){publishLiveStroke();await new Promise(resolve=>setTimeout(resolve,10))}liveReady=false;try{const snap=await roomRef.child('game').get(),game=snap.val();if(game&&roomData?.round===strokeRound&&game.drawer===strokeDrawer&&game.drawer===myId&&roomData?.game?.drawer===strokeDrawer){const saved=(game.strokes||[]).concat([s]).slice(-400);await roomRef.child('game/strokes').set(saved);if(liveRef&&strokeId){const meta=(await liveRef.child('meta').get()).val();if(meta?.strokeId===strokeId)await liveRef.remove()}}}catch(e){console.warn('Traço ignorado ou não sincronizado:',e)}}liveStroke=null;liveStrokeId=null;pendingLivePoints=[];redraw()}
+$('board').onpointerup=finishStroke;$('board').onpointercancel=finishStroke;
+function updateBrushCursor(e){const wrap=document.querySelector('.canvaswrap'),board=$('board'),cursor=$('brushCursor');if(!wrap||!board||!cursor)return;const r=board.getBoundingClientRect(),w=wrap.getBoundingClientRect();if(e&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom){const diameter=(eraser?28:Number($('size').value))*r.width/900;cursor.style.display='block';cursor.style.width=diameter+'px';cursor.style.height=diameter+'px';cursor.style.left=(e.clientX-w.left)+'px';cursor.style.top=(e.clientY-w.top)+'px';cursor.classList.toggle('erase',eraser);cursor.style.borderColor=eraser?'#e53935':$('color').value}else if(!drawing)cursor.style.display='none'}function updateToolButtons(){$('eraseBtn').classList.toggle('tool-active',eraser);$('pencilBtn').classList.toggle('tool-active',!eraser)}$('pencilBtn').onclick=()=>{eraser=false;updateToolButtons();updateBrushCursor()};$('eraseBtn').onclick=()=>{eraser=true;updateToolButtons();updateBrushCursor()};updateToolButtons();$('size').addEventListener('input',()=>updateBrushCursor());$('color').addEventListener('input',()=>updateBrushCursor());$('board').addEventListener('pointermove',updateBrushCursor);$('board').addEventListener('pointerleave',()=>{if(!drawing)$('brushCursor').style.display='none'});
+$('skipBtn').onclick=async()=>{if(roomData?.game?.drawer!==myId||!roomRef)return;try{if(isHost)await nextRound();else await roomRef.child('game/skipRequestedAt').set(Date.now())}catch(e){alert('Não foi possível passar a vez: '+e.message)}};
+$('clearBtn').onclick=async()=>{if(roomData?.game?.drawer!==myId||!roomRef)return;drawing=false;currentStroke=null;strokes=[];liveStroke=null;liveStrokeId=null;liveReady=false;pendingLivePoints=[];liveWriteBusy=false;redraw();const clearAt=Math.max(Date.now(),lastClearAt+1);lastClearAt=clearAt;try{await roomRef.update({'game/strokes':[],'game/clearAt':clearAt});if(liveRef)await liveRef.remove().catch(()=>{});}catch(e){console.error('Falha ao limpar o quadro:',e);alert('Não foi possível sincronizar a limpeza. Verifique a conexão e tente novamente.')}};
+async function startGame(){if(!isHost)return;const ps=Object.keys(roomData.players||{});if(ps.length<2){await roomRef.update({status:'waiting',game:null,messages:null});$('startBtn').disabled=true;$('startBtn').textContent='Aguardando jogador...';return}await nextRound(true)}
+async function nextRound(first=false){if(!isHost||!roomRef||transitionBusy)return;transitionBusy=true;const currentGame=roomData?.game||{};transitionEndsAt=currentGame.endsAt||0;try{const ps=Object.entries(roomData?.players||{}).sort((a,b)=>(a[1].joinedAt||0)-(b[1].joinedAt||0)).map(([id])=>id);if(ps.length<2){await roomRef.update({status:'waiting',game:null,messages:null});clearInterval(clock);$('timer').textContent='--';$('wordLabel').textContent='';transitionBusy=false;return}const round=(roomData.round||0)+1;let drawer;if(first||!currentGame.drawer)drawer=ps[0];else{const currentIndex=ps.indexOf(currentGame.drawer);drawer=ps[(currentIndex<0?0:currentIndex+1)%ps.length]}if(liveRef)await liveRef.remove().catch(()=>{});liveReady=false;pendingLivePoints=[];liveStroke=null;liveStrokeId=null;drawing=false;currentStroke=null;strokes=[];redraw();const categoryNames=Object.keys(wordCategories),category=categoryNames[Math.floor(Math.random()*categoryNames.length)],categoryWords=wordCategories[category],word=categoryWords[Math.floor(Math.random()*categoryWords.length)],clearAt=Date.now();await roomRef.update({round,status:'playing',messages:null,game:{drawer,word,category,strokes:[],liveStroke:null,clearAt,endsAt:Date.now()+60000}})}catch(e){console.error('Falha ao avançar a rodada:',e);transitionBusy=false;throw e}}
+async function addMessage(message){const ref=roomRef.child('messages');await ref.push().set(message);const snap=await ref.orderByKey().limitToLast(61).once('value');const entries=Object.entries(snap.val()||{});if(entries.length>60)await ref.child(entries[0][0]).remove()}
+async function sendMessage(){if(roomData?.status==='playing'&&roomData.game?.drawer===myId){$('chatInput').value='';return}const text=$('chatInput').value.trim();if(!text||!roomRef||!roomData)return;$('chatInput').value='';const g=roomData.game||{};if(roomData.status==='playing'&&g.drawer!==myId&&text.toLocaleLowerCase('pt-BR')===String(g.word||'').toLocaleLowerCase('pt-BR')){try{const claim=await roomRef.child('game/solvedBy').transaction(current=>current==null?myId:undefined,undefined,false);if(!claim.committed){await addMessage({name:cleanName(),text:'Essa palavra já foi descoberta nesta rodada!',at:Date.now()});return}const drawer=g.drawer;await Promise.all([roomRef.child('players/'+myId+'/score').transaction(v=>(Number(v)||0)+10),roomRef.child('players/'+drawer+'/score').transaction(v=>(Number(v)||0)+5)]);await addMessage({name:cleanName(),text:'🎉 Acertou! +10 pontos para você e +5 para quem desenhou!',at:Date.now()});await roomRef.child('game/endsAt').set(Date.now()+3000)}catch(e){console.error('Falha ao pontuar acerto:',e);await addMessage({name:cleanName(),text:'Não foi possível registrar os pontos. Tente novamente.',at:Date.now()})}return}await addMessage({name:cleanName(),text,at:Date.now()})}
+function reset(){localStorage.removeItem('riscaiRoom');stopRoomPresence();if(roomRef&&unsub)roomRef.off('value',unsub);if(liveRef){if(liveMetaUnsub)liveRef.child('meta').off('value',liveMetaUnsub);if(livePointsUnsub)liveRef.child('batches').off('child_added',livePointsUnsub)}clearInterval(clock);liveRef=null;liveMetaUnsub=null;livePointsUnsub=null;liveStroke=null;liveStrokeId=null;liveReady=false;pendingLivePoints=[];liveWriteBusy=false;roomRef=null;roomData=null;roomCode=null;unsub=null;show('home')}
+async function leave(){stopRoomPresence();if(roomRef&&myId){const leavingCode=roomCode;await db.ref('roomPresence/'+leavingCode+'/'+myId).remove().catch(()=>{});await roomRef.child('players/'+myId).remove().catch(()=>{});const snap=await roomRef.once('value').catch(()=>null);const data=snap&&snap.val();const players=Object.keys(data?.players||{});if(players.length===0){await db.ref('roomMetadata/'+leavingCode+'/emptySince').set(Date.now()).catch(()=>{})}else if(data.host===myId){await roomRef.child('host').set(players[0]).catch(()=>{});await roomRef.update({status:'lobby',game:null,messages:null}).catch(()=>{})}}reset()}
+$('createBtn').onclick=()=>{if(!requireNickname())return;const roomName=$('roomName').value.trim();if(!roomName){alert('Digite um nome para sua sala antes de criar.');$('roomName').focus();return}localStorage.setItem('riscaiNickname',cleanName());createRoom().catch(e=>alert(e.message))};$('startBtn').onclick=startGame;$('sendBtn').onclick=sendMessage;$('chatInput').onkeydown=e=>{if(e.key==='Enter')sendMessage()};function keepChatInputVisible(){const entry=document.querySelector('.chatentry'),el=$('chatInput');if(!entry||!el)return;const vv=window.visualViewport;if(document.activeElement===el){entry.classList.add('keyboard-open');const viewportTop=vv?vv.offsetTop:0;const viewportHeight=vv?vv.height:window.innerHeight;const top=Math.max(8,viewportTop+viewportHeight-entry.offsetHeight-10);entry.style.top=top+'px';entry.style.bottom='auto';document.body.style.paddingBottom='0'}else{entry.classList.remove('keyboard-open');entry.style.top='';entry.style.bottom='';document.body.style.paddingBottom=''}}$('chatInput').addEventListener('focus',()=>setTimeout(keepChatInputVisible,250));$('chatInput').addEventListener('blur',()=>setTimeout(keepChatInputVisible,150));if(window.visualViewport){window.visualViewport.addEventListener('resize',()=>setTimeout(keepChatInputVisible,50));window.visualViewport.addEventListener('scroll',()=>setTimeout(keepChatInputVisible,30))}window.addEventListener('scroll',()=>{if(document.activeElement===$('chatInput'))keepChatInputVisible()},{passive:true});$('leaveLobby').onclick=leave;$('leaveGame').onclick=leave;
+</script></body></html>,'[',']','/'].some(ch=>value.includes(ch));
 
   if(invalidKey(code)||invalidKey(uid)){
     throw Error('Identificador inválido para presença. Sala: '+JSON.stringify(code)+'; jogador: '+JSON.stringify(uid));
