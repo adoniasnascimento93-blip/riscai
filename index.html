@@ -56,7 +56,21 @@ function openSettings(){ $('settings').classList.remove('hidden');$('firebaseJso
 function ensureReady(){if(db&&user)return Promise.resolve();openSettings();return Promise.reject(Error('Configure o Firebase para jogar online.'))}
 $('saveConfig').onclick=async()=>{try{const c=JSON.parse($('firebaseJson').value);if(!c.databaseURL)throw Error('Inclua databaseURL na configuração.');$('configError').textContent='Conectando...';await connect(c);localStorage.setItem('riscaiFirebase',JSON.stringify(c));$('settings').classList.add('hidden');$('configError').textContent='Conectado!';}catch(e){$('configError').textContent=e.message}};
 $('closeSettings').onclick=()=>$('settings').classList.add('hidden');
-const saved=localStorage.getItem('riscaiFirebase');if(saved){try{connect(JSON.parse(saved)).catch(openSettings)}catch(e){openSettings()}}else setTimeout(openSettings,500);
+const firebaseConfig = {
+  apiKey: "AIzaSyDqDHOXBHhbT7r0t2JW2RGE4BpkAwAsnjw",
+  authDomain: "riscai.firebaseapp.com",
+  databaseURL: "https://riscai-default-rtdb.firebaseio.com",
+  projectId: "riscai",
+  storageBucket: "riscai.firebasestorage.app",
+  messagingSenderId: "237289685047",
+  appId: "1:237289685047:web:dca174ac9c15a5941cffb2"
+};
+connect(firebaseConfig).then(() => {
+  localStorage.setItem('riscaiFirebase', JSON.stringify(firebaseConfig));
+}).catch(e => {
+  openSettings();
+  $('configError').textContent = 'Não foi possível conectar: ' + e.message;
+});
 function playerObj(){return {name:cleanName(),score:0,joinedAt:firebase.database.ServerValue.TIMESTAMP}}
 async function createRoom(){await ensureReady();const code=randomCode(),ref=db.ref('rooms/'+code);const snap=await ref.get();if(snap.exists())return createRoom();roomCode=code;roomRef=ref;isHost=true;await ref.set({host:myId,status:'lobby',round:0,players:{[myId]:playerObj()},createdAt:firebase.database.ServerValue.TIMESTAMP});watchRoom();$('lobbyCode').textContent=code;$('gameCode').textContent=code;show('lobby')}
 async function joinRoom(){await ensureReady();const code=$('roomCode').value.trim().toUpperCase();if(!code)throw Error('Digite o código da sala.');const ref=db.ref('rooms/'+code),snap=await ref.get();if(!snap.exists())throw Error('Sala não encontrada.');const data=snap.val();if(data.status!=='lobby')throw Error('Essa partida já começou.');if(Object.keys(data.players||{}).length>=10)throw Error('Sala cheia (10 jogadores).');roomCode=code;roomRef=ref;isHost=false;await ref.child('players/'+myId).set(playerObj());$('lobbyCode').textContent=code;$('gameCode').textContent=code;watchRoom();show('lobby')}
