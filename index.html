@@ -165,36 +165,60 @@ async function roomIsAbandoned(code,data){
 }
 async function deleteRoomData(code){const updates={};updates['rooms/'+code]=null;updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;updates['liveDrawings/'+code]=null;await db.ref().update(updates);await releaseRoomSlot(code)}
 function stopRoomPresence(){if(emptyRoomTimer)clearTimeout(emptyRoomTimer);emptyRoomTimer=null;if(presenceRootRef&&presenceUnsub)presenceRootRef.off('value',presenceUnsub);if(connectionUnsub)db.ref('.info/connected').off('value',connectionUnsub);presenceRef=null;presenceRootRef=null;presenceUnsub=null;connectionUnsub=null}
-function startRoomPresence(){
+async function startRoomPresence(){
  stopRoomPresence();
- presenceRef=db.ref('roomPresence/'+roomCode+'/'+myId);
- presenceRootRef=db.ref('roomPresence/'+roomCode);
- connectionUnsub=async snap=>{
-  if(snap.val()!==true)return;
+ const code=roomCode,uid=myId;
+ presenceRef=db.ref('roomPresence/'+code+'/'+uid);
+ presenceRootRef=db.ref('roomPresence/'+code);
+ let registering=false;
+ const register=async()=>{
+  if(registering)return;
+  registering=true;
   try{
    await presenceRef.onDisconnect().remove();
-   await db.ref('roomMetadata/'+roomCode+'/emptySince').onDisconnect().set(firebase.database.ServerValue.TIMESTAMP);
+   await db.ref('roomMetadata/'+code+'/emptySince').onDisconnect().set(firebase.database.ServerValue.TIMESTAMP);
    if((await db.ref('.info/connected').get()).val()===true){
     await presenceRef.set({connectedAt:firebase.database.ServerValue.TIMESTAMP});
-    await db.ref('roomMetadata/'+roomCode+'/emptySince').set(null);
+    await db.ref('roomMetadata/'+code+'/emptySince').set(null);
    }
-  }catch(e){console.warn('Falha ao registrar presença:',e)}
+  }finally{registering=false}
  };
+ connectionUnsub=snap=>{if(snap.val()===true)register().catch(e=>console.warn('Falha ao registrar presença:',e))};
  db.ref('.info/connected').on('value',connectionUnsub);
+ // Registra presença e aguarda confirmação antes de permitir que a sala seja
+ // considerada vazia ou que outro jogador tente entrar.
+ if((await db.ref('.info/connected').get()).val()===true)await register();
  presenceUnsub=snap=>{
   const online=Object.keys(snap.val()||{});
-  if(online.length){
-   db.ref('roomMetadata/'+roomCode+'/emptySince').set(null).catch(()=>{});
-  }
-  // Não remover jogadores nem reiniciar a partida por oscilações temporárias
-  // de presença. A sala inteira só é limpa após 5 minutos sem ninguém online.
+  if(online.length)db.ref('roomMetadata/'+code+'/emptySince').set(null).catch(()=>{});
  };
  presenceRootRef.on('value',presenceUnsub);
 }
 
 function startRoomList(){const refs=[db.ref('rooms'),db.ref('roomPresence'),db.ref('roomMetadata'),db.ref('roomSlots')];let rooms={},presence={},metadata={},slots={};const render=()=>{const host=$('roomList');if(!host)return;const entries=Object.entries(rooms).filter(([code,data])=>data?.schemaVersion===2&&['lobby','waiting','playing'].includes(data.status)).sort((a,b)=>Number(metadata[a[0]]?.slot||99)-Number(metadata[b[0]]?.slot||99));$('roomTotal').textContent=entries.length+'/6 salas';if(!entries.length){host.innerHTML='<p class="hint">Nenhuma sala online no momento. Seja o primeiro a criar uma!</p>';return}host.innerHTML=entries.map(([code,data])=>{const count=Object.keys(data.players||{}).length;const full=count>=20;const label=esc(data.roomName||metadata[code]?.label||'Sala');const state=data.status==='playing'?'Partida em andamento':data.status==='waiting'?'Aguardando jogadores':'Aguardando início';return '<div class="room-card"><div class="room-card-top"><div><strong>'+label+'</strong><div class="small">'+state+'</div></div><span class="room-count '+(full?'full':'')+'">'+count+'/20</span></div><button class="room-enter" data-room="'+code+'" '+(full?'disabled':'')+'>'+(full?'SALA LOTADA':'ENTRAR NA SALA')+'</button></div>'}).join('');host.querySelectorAll('[data-room]').forEach(btn=>btn.onclick=()=>{if(!requireNickname())return;localStorage.setItem('riscaiNickname',cleanName());joinRoom(btn.dataset.room).catch(e=>alert(e.message))})};const handlers=[v=>{rooms=v||{};render()},v=>{presence=v||{};render()},v=>{metadata=v||{};render()},v=>{slots=v||{};render()}];refs.forEach((ref,i)=>{ref.on('value',snap=>handlers[i](snap.val()));roomListUnsubs.push(()=>ref.off('value',handlers[i]))});cleanupExpiredRooms().catch(e=>console.warn('Migração/limpeza de salas:',e));setInterval(()=>cleanupExpiredRooms().catch(()=>{}),30000)}
 async function createRoom(){const name=$('roomName').value.trim().replace(/\\s+/g,' ').slice(0,24);if(!name){alert('Digite um nome para sua sala antes de criar.');$('roomName').focus();return}await ensureReady();await cleanupExpiredRooms().catch(()=>{});const ref=db.ref('rooms').push(),code=ref.key;const slot=await reserveRoomSlot(code);try{roomCode=code;roomRef=ref;roomLabel=name;isHost=true;localStorage.setItem('riscaiRoom',code);localStorage.setItem('riscaiNickname',cleanName());await ref.set({schemaVersion:2,host:myId,status:'lobby',round:0,roomName:roomLabel,players:{[myId]:playerObj()},createdAt:firebase.database.ServerValue.TIMESTAMP});await db.ref('roomMetadata/'+code).set({label:roomLabel,slot,emptySince:null});await startRoomPresence();watchRoom();$('lobbyTitle').textContent=roomLabel;$('gameRoomTitle').textContent=roomLabel;show('lobby')}catch(e){await releaseRoomSlot(code).catch(()=>{});throw e}}
-async function joinRoom(code){await ensureReady();const ref=db.ref('rooms/'+code),snap=await ref.get();if(!snap.exists())throw Error('Esta sala não está mais disponível.');const data=snap.val();if(data.schemaVersion!==2)throw Error('Esta sala pertence à versão antiga e foi removida. Atualize a página e escolha uma sala nova.');if(await roomIsAbandoned(code,data)){await deleteRoomData(code);throw Error('Esta sala foi encerrada por ficar vazia por mais de 5 minutos.')}if(!['lobby','waiting','playing'].includes(data.status))throw Error('Essa sala não está disponível.');const result=await ref.child('players').transaction(current=>{const players=current&&typeof current==='object'?{...current}:{};if(players[myId]){players[myId]={...players[myId],name:cleanName()};return players}if(Object.keys(players).length>=20)return;players[myId]={name:cleanName(),score:0,joinedAt:Date.now()};return players},undefined,false);if(!result.committed){throw Error('Sala lotada (20 jogadores).')}roomCode=code;roomRef=ref;roomLabel=data.roomName||(await db.ref('roomMetadata/'+code+'/label').get()).val()||'Sala';isHost=data.host===myId;localStorage.setItem('riscaiRoom',code);localStorage.setItem('riscaiNickname',cleanName());await db.ref('roomMetadata/'+code+'/emptySince').set(null);await startRoomPresence();$('lobbyTitle').textContent=roomLabel;$('gameRoomTitle').textContent=roomLabel;watchRoom();show('lobby')}
+async function joinRoom(code){
+ await ensureReady();
+ const ref=db.ref('rooms/'+code),snap=await ref.get();
+ if(!snap.exists())throw Error('Esta sala não está mais disponível.');
+ const data=snap.val();
+ if(data.schemaVersion!==2)throw Error('Esta sala pertence à versão antiga e foi removida. Atualize a página e escolha uma sala nova.');
+ if(!['lobby','waiting','playing'].includes(data.status))throw Error('Essa sala não está disponível.');
+ // Reivindica presença ANTES de qualquer verificação de sala vazia ou inclusão
+ // do jogador, evitando que a limpeza automática apague a sala durante a entrada.
+ roomCode=code;roomRef=ref;roomLabel=data.roomName||(await db.ref('roomMetadata/'+code+'/label').get()).val()||'Sala';isHost=data.host===myId;
+ await startRoomPresence();
+ await db.ref('roomMetadata/'+code+'/emptySince').set(null);
+ const result=await ref.child('players').transaction(current=>{
+  const players=current&&typeof current==='object'?{...current}:{};
+  if(players[myId]){players[myId]={...players[myId],name:cleanName()};return players}
+  if(Object.keys(players).length>=20)return;
+  players[myId]={name:cleanName(),score:0,joinedAt:Date.now()};return players
+ },undefined,false);
+ if(!result.committed){stopRoomPresence();throw Error('Sala lotada (20 jogadores).')}
+ localStorage.setItem('riscaiRoom',code);localStorage.setItem('riscaiNickname',cleanName());
+ $('lobbyTitle').textContent=roomLabel;$('gameRoomTitle').textContent=roomLabel;watchRoom();show('lobby')
+}
 function watchRoom(){if(unsub)roomRef.off('value',unsub);if(liveRef){if(liveMetaUnsub)liveRef.child('meta').off('value',liveMetaUnsub);if(livePointsUnsub)liveRef.child('batches').off('child_added',livePointsUnsub)}liveRef=db.ref('liveDrawings/'+roomCode);liveStroke=null;liveMetaUnsub=snap=>{const meta=snap.val();if(!meta){liveStroke=null;liveStrokeId=null;redraw()}else if(meta.strokeId!==liveStrokeId){liveStrokeId=meta.strokeId;liveStroke={color:meta.color,width:meta.width,points:[]}}else if(liveStroke){liveStroke.color=meta.color;liveStroke.width=meta.width}if(roomData?.status==='playing')redraw()};livePointsUnsub=snap=>{const batch=snap.val();if(!batch?.points||batch.owner===myId||!liveStrokeId||batch.strokeId!==liveStrokeId)return;if(!liveStroke)liveStroke={color:'#20243a',width:5,points:[]};liveStroke.points.push(...batch.points);if(roomData?.status==='playing')redraw()};liveRef.child('meta').on('value',liveMetaUnsub);liveRef.child('batches').on('child_added',livePointsUnsub);unsub=snap=>{roomData=snap.val();if(!roomData){alert('A sala foi encerrada.');reset();return}isHost=roomData.host===myId;renderRoom()};roomRef.on('value',unsub)}
 function renderRoom(){if(!roomData)return;$('lobbyTitle').textContent=roomData.roomName||roomLabel;$('gameRoomTitle').textContent=roomData.roomName||roomLabel;const skipRequest=Number(roomData.game?.skipRequestedAt||0);if(isHost&&skipRequest&&skipRequest!==lastSkipRequest){lastSkipRequest=skipRequest;nextRound().catch(e=>console.error('Falha ao atender PULAR:',e))}const ps=Object.entries(roomData.players||{}).sort((a,b)=>(a[1].joinedAt||0)-(b[1].joinedAt||0));$('lobbyCount').textContent=ps.length;$('lobbyPlayers').innerHTML=ps.map(([id,p])=>'<div class="player"><span>'+esc(p.name)+(id===roomData.host?' 👑':'')+'</span><b>'+ (p.score||0)+' pts</b></div>').join('');$('startBtn').classList.toggle('hidden',!isHost);$('startBtn').disabled=roomData.status==='waiting';$('startBtn').textContent=roomData.status==='waiting'?'Aguardando jogador...':'Começar partida';const notice=document.querySelector('#lobby .notice');if(notice)notice.textContent=roomData.status==='waiting'?'Aguardando mais um jogador para iniciar a partida...':'A sala está aberta. Convide outras pessoas pela lista de salas online.';if(roomData.status==='waiting'&&isHost&&ps.length>=2&&!startingRound){startingRound=true;nextRound(true).catch(e=>alert(e.message)).finally(()=>{startingRound=false})}if(roomData.status==='playing'&&ps.length<2){show('lobby');clearInterval(clock);$('timer').textContent='--';$('wordLabel').textContent='';if(isHost&&!startingRound){startingRound=true;roomRef.update({status:'waiting',game:null,messages:null}).finally(()=>{startingRound=false})}return}if(roomData.status==='playing'){show('game');renderGame(ps)}else show('lobby')}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
