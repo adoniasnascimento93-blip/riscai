@@ -14,8 +14,9 @@ button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12
 <header class="brand"><div class="logo">RISCAÍ</div><p>Desenhe. Adivinhe. Dê boas risadas! 🎨</p></header>
 <section id="home" class="panel home">
 <div class="field"><label>SEU APELIDO</label><input id="nickname" maxlength="18" placeholder="Como quer ser chamado?"></div>
+<div class="field"><label>ESCOLHA O CÓDIGO DA SUA SALA</label><input id="newRoomCode" maxlength="12" placeholder="Ex.: GALERA2026" autocomplete="off" spellcheck="false"></div>
 <div class="actions"><button id="createBtn">＋ Criar sala privada</button></div>
-<div class="field"><label>ENTRAR EM UMA SALA</label><input id="roomCode" maxlength="6" placeholder="Digite o código da sala" style="text-transform:uppercase"></div>
+<div class="field"><label>ENTRAR EM UMA SALA</label><input id="roomCode" maxlength="12" placeholder="Digite o código da sala" autocomplete="off" spellcheck="false"></div>
 <button id="joinBtn" class="secondary">Entrar na sala</button>
 <p class="hint">Cada sala aceita até 10 jogadores. Compartilhe o código somente com quem você quer convidar.</p>
 </section>
@@ -49,7 +50,9 @@ button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12
 const $=id=>document.getElementById(id);let db,auth,user,roomRef,roomCode,myId,isHost=false,roomData=null,unsub=null,clock=null,strokes=[],drawing=false,currentStroke=null,eraser=false,lastRound=-1,lastLiveSend=0,liveStroke=null,liveRef=null,liveUnsub=null,liveWriteBusy=false,liveWritePending=false;
 const words=['abacaxi','bicicleta','girafa','sorvete','avião','violão',' foguete','cachorro','castelo','pipoca','guarda-chuva','dinossauro','borboleta','computador','estrela','praia','óculos','pizza','tartaruga','microfone'];
 function show(id){['home','lobby','game'].forEach(x=>$(x).classList.toggle('hidden',x!==id))}
-function randomCode(){return Math.random().toString(36).slice(2,7).toUpperCase()}
+function normalizeRoomCode(value){return String(value||'').toUpperCase().replace(/\\s+/g,'').replace(/[.#$\\[\\]\\/]/g,'').slice(0,12)}
+$('newRoomCode').addEventListener('input',e=>{const v=normalizeRoomCode(e.target.value);if(e.target.value!==v)e.target.value=v});
+$('roomCode').addEventListener('input',e=>{const v=normalizeRoomCode(e.target.value);if(e.target.value!==v)e.target.value=v});
 function cleanName(){return $('nickname').value.trim().slice(0,18)||'Jogador'}
 function connect(config){if(!window.firebase){throw Error('Não foi possível carregar o Firebase. Verifique sua internet.')}if(!firebase.apps.length)firebase.initializeApp(config);auth=firebase.auth();db=firebase.database();return auth.signInAnonymously().then(c=>{user=c.user;myId=user.uid})}
 function openSettings(){ $('settings').classList.remove('hidden');$('firebaseJson').value=localStorage.getItem('riscaiFirebase')||''}
@@ -72,7 +75,7 @@ connect(firebaseConfig).then(() => {
   $('configError').textContent = 'Não foi possível conectar: ' + e.message;
 });
 function playerObj(){return {name:cleanName(),score:0,joinedAt:firebase.database.ServerValue.TIMESTAMP}}
-async function createRoom(){await ensureReady();const code=randomCode(),ref=db.ref('rooms/'+code);const snap=await ref.get();if(snap.exists())return createRoom();roomCode=code;roomRef=ref;isHost=true;await ref.set({host:myId,status:'lobby',round:0,players:{[myId]:playerObj()},createdAt:firebase.database.ServerValue.TIMESTAMP});watchRoom();$('lobbyCode').textContent=code;$('gameCode').textContent=code;show('lobby')}
+async function createRoom(){await ensureReady();const code=normalizeRoomCode($('newRoomCode').value);$('newRoomCode').value=code;if(!code)throw Error('Escolha um código para sua sala.');if(code.length<3)throw Error('O código precisa ter pelo menos 3 caracteres.');const ref=db.ref('rooms/'+code),snap=await ref.get();if(snap.exists())throw Error('Esse código já está em uso. Escolha outro.');roomCode=code;roomRef=ref;isHost=true;await ref.set({host:myId,status:'lobby',round:0,players:{[myId]:playerObj()},createdAt:firebase.database.ServerValue.TIMESTAMP});watchRoom();$('lobbyCode').textContent=code;$('gameCode').textContent=code;show('lobby')}
 async function joinRoom(){await ensureReady();const code=$('roomCode').value.trim().toUpperCase();if(!code)throw Error('Digite o código da sala.');const ref=db.ref('rooms/'+code),snap=await ref.get();if(!snap.exists())throw Error('Sala não encontrada.');const data=snap.val();if(data.status!=='lobby')throw Error('Essa partida já começou.');if(Object.keys(data.players||{}).length>=10)throw Error('Sala cheia (10 jogadores).');roomCode=code;roomRef=ref;isHost=false;await ref.child('players/'+myId).set(playerObj());$('lobbyCode').textContent=code;$('gameCode').textContent=code;watchRoom();show('lobby')}
 function watchRoom(){if(unsub)roomRef.off('value',unsub);if(liveRef&&liveUnsub)liveRef.off('value',liveUnsub);liveRef=db.ref('liveDrawings/'+roomCode);liveUnsub=snap=>{liveStroke=snap.val();if(roomData?.status==='playing')redraw()};liveRef.on('value',liveUnsub);unsub=snap=>{roomData=snap.val();if(!roomData){alert('A sala foi encerrada.');reset();return}isHost=roomData.host===myId;renderRoom()};roomRef.on('value',unsub)}
 function renderRoom(){if(!roomData)return;const ps=Object.entries(roomData.players||{}).sort((a,b)=>(a[1].joinedAt||0)-(b[1].joinedAt||0));$('lobbyCount').textContent=ps.length;$('lobbyPlayers').innerHTML=ps.map(([id,p])=>'<div class="player"><span>'+esc(p.name)+(id===roomData.host?' 👑':'')+'</span><b>'+ (p.score||0)+' pts</b></div>').join('');$('startBtn').classList.toggle('hidden',!isHost);if(roomData.status==='playing'){show('game');renderGame(ps)}else show('lobby')}
