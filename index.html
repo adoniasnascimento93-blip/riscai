@@ -172,13 +172,14 @@ async function startRoomPresence(){
  if(!code||!uid)throw Error('Não foi possível identificar a sala ou o jogador. Atualize a página e tente novamente.');
  try{
   stage='preparando caminho de presença';
-  // Codifica os identificadores para garantir que nenhum caractere reservado
-  // do Firebase seja interpretado como parte inválida do caminho.
-  const safeSegment=value=>encodeURIComponent(String(value)).replace(/[.#$\[\]]/g,ch=>'%'+ch.charCodeAt(0).toString(16));
-  const safeCode=safeSegment(code);
-  const safeUid=safeSegment(uid);
-  presenceRef=db.ref('roomPresence/'+safeCode+'/'+safeUid);
-  presenceRootRef=db.ref('roomPresence/'+safeCode);
+  // Constrói o caminho por segmentos nativos do SDK, sem codificar as chaves.
+  const safeCode=String(code).trim();
+  const safeUid=String(uid).trim();
+  if(/[.#$\[\]\/]/.test(safeCode)||/[.#$\[\]\/]/.test(safeUid)) {
+   throw Error('Identificador inválido. Sala: '+JSON.stringify(safeCode)+'; jogador: '+JSON.stringify(safeUid));
+  }
+  presenceRootRef=db.ref('roomPresence').child(safeCode);
+  presenceRef=presenceRootRef.child(safeUid);
   const connectedRef=db.ref('.info/connected');
   let registering=false;
   const register=async()=>{
@@ -186,7 +187,7 @@ async function startRoomPresence(){
    registering=true;
    try{
     stage='registrando desconexão automática';
-    await presenceRef.onDisconnect().remove();
+    try{await presenceRef.onDisconnect().remove()}catch(disconnectError){throw Error('Caminho recusado ('+presenceRef.toString()+'): '+(disconnectError?.message||disconnectError))}
     if((await connectedRef.get()).val()===true){
      stage='registrando jogador online';
      await presenceRef.set({connectedAt:firebase.database.ServerValue.TIMESTAMP});
