@@ -75,7 +75,7 @@ connect(firebaseConfig).then(async () => {
 });
 function playerObj(){return {name:cleanName(),score:0,joinedAt:firebase.database.ServerValue.TIMESTAMP}}
 const ROOM_EMPTY_TTL_MS=5*60*1000;
-const ROOM_GRACE_MS=15000;
+const ROOM_GRACE_MS=120000;
 const MAX_ACTIVE_ROOMS=6;
 async function reserveRoomSlot(code){
  const roomsSnap=await db.ref('rooms').get(),rooms=roomsSnap.val()||{};
