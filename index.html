@@ -50,7 +50,7 @@ button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12
 const $=id=>document.getElementById(id);let db,auth,user,roomRef,roomCode,myId,isHost=false,roomData=null,unsub=null,clock=null,strokes=[],drawing=false,currentStroke=null,eraser=false,lastRound=-1,lastLiveSend=0,liveStroke=null,liveRef=null,liveUnsub=null,liveWriteBusy=false,liveWritePending=false;
 const words=['abacaxi','bicicleta','girafa','sorvete','avião','violão',' foguete','cachorro','castelo','pipoca','guarda-chuva','dinossauro','borboleta','computador','estrela','praia','óculos','pizza','tartaruga','microfone'];
 function show(id){['home','lobby','game'].forEach(x=>$(x).classList.toggle('hidden',x!==id))}
-function normalizeRoomCode(value){return String(value||'').toUpperCase().replace(/\\s+/g,'').replace(/[.#$\\[\\]\\/]/g,'').slice(0,12)}
+function normalizeRoomCode(value){return String(value||'').toUpperCase().replace(/\s/g,'').replace(/[.#$]/g,'').replace(/[\[\]]/g,'').replace(/\//g,'').slice(0,12)}
 $('newRoomCode').addEventListener('input',e=>{const v=normalizeRoomCode(e.target.value);if(e.target.value!==v)e.target.value=v});
 $('roomCode').addEventListener('input',e=>{const v=normalizeRoomCode(e.target.value);if(e.target.value!==v)e.target.value=v});
 function cleanName(){return $('nickname').value.trim().slice(0,18)||'Jogador'}
