@@ -14,11 +14,9 @@ button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12
 <header class="brand"><div class="logo">RISCAÍ</div><p>Desenhe. Adivinhe. Dê boas risadas! 🎨</p></header>
 <section id="home" class="panel home">
 <div class="field"><label>SEU APELIDO</label><input id="nickname" maxlength="18" placeholder="Como quer ser chamado?"></div>
-<div class="field"><label>ESCOLHA O CÓDIGO DA SUA SALA</label><input id="newRoomCode" maxlength="12" placeholder="Ex.: GALERA2026" autocomplete="off" spellcheck="false"></div>
-<div class="actions"><button id="createBtn">＋ Criar sala privada</button></div>
-<div class="field"><label>ENTRAR EM UMA SALA</label><input id="roomCode" maxlength="12" placeholder="Digite o código da sala" autocomplete="off" spellcheck="false"></div>
-<button id="joinBtn" class="secondary">Entrar na sala</button>
-<p class="hint">Cada sala aceita até 10 jogadores. Compartilhe o código somente com quem você quer convidar.</p>
+<button id="createBtn">＋ CRIAR SALA</button>
+<button id="joinBtn" class="secondary">ENTRAR NA SALA</button>
+<p class="hint">Cada sala aceita até 10 jogadores.</p>
 </section>
 <section id="lobby" class="panel hidden">
 <div class="top"><strong>🎉 Sala <span id="lobbyCode"></span></strong><button class="secondary" id="leaveLobby">Sair</button></div>
@@ -44,6 +42,8 @@ button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12
 </section>
 <div class="footer">RISCAÍ • Jogue com amigos, de qualquer lugar.</div>
 </div>
+<div id="createRoomModal" class="modal hidden"><div class="panel"><h2>Criar sala</h2><p class="hint">Escolha um código para compartilhar com seus amigos.</p><div class="field"><label>CÓDIGO DA SALA</label><input id="newRoomCode" maxlength="12" placeholder="Ex.: GALERA2026" autocomplete="off" spellcheck="false"></div><div class="actions" style="margin-top:12px"><button id="confirmCreate">Criar sala</button><button id="cancelCreate" class="secondary">Voltar</button></div></div></div>
+<div id="joinRoomModal" class="modal hidden"><div class="panel"><h2>Entrar na sala</h2><p class="hint">Digite o código que o anfitrião compartilhou.</p><div class="field"><label>CÓDIGO DA SALA</label><input id="roomCode" maxlength="12" placeholder="Digite o código" autocomplete="off" spellcheck="false"></div><div class="actions" style="margin-top:12px"><button id="confirmJoin">Entrar</button><button id="cancelJoin" class="secondary">Voltar</button></div></div></div>
 <div id="settings" class="modal hidden"><div class="panel"><h2>Conectar o RISCAÍ</h2><p class="hint">Para salas online, conecte um projeto Firebase com Realtime Database. Cole abaixo a configuração Web do seu projeto. Ela não é uma senha.</p><div class="field"><label>CONFIGURAÇÃO FIREBASE (JSON)</label><textarea id="firebaseJson" rows="7" placeholder='{"apiKey":"...","authDomain":"...","databaseURL":"...","projectId":"...","appId":"..."}'></textarea></div><div class="actions" style="margin-top:12px"><button id="saveConfig">Conectar</button><button class="secondary" id="closeSettings">Fechar</button></div><p class="hint" id="configError"></p></div></div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
@@ -96,5 +96,5 @@ async function nextRound(first=false){if(!isHost||!roomRef)return;if(liveRef)awa
 async function sendMessage(){const text=$('chatInput').value.trim();if(!text||!roomRef||!roomData)return;$('chatInput').value='';const g=roomData.game||{};if(g.drawer!==myId&&text.toLocaleLowerCase('pt-BR')===String(g.word||'').toLocaleLowerCase('pt-BR')){const ref=roomRef.child('players/'+myId+'/score');await ref.transaction(v=>(v||0)+10);await roomRef.child('messages').push({name:cleanName(),text:'🎉 Acertou! +10 pontos',at:Date.now()});await roomRef.child('game/endsAt').set(Date.now()+3000);return}await roomRef.child('messages').push({name:cleanName(),text,at:Date.now()})}
 function reset(){if(roomRef&&unsub)roomRef.off('value',unsub);if(liveRef&&liveUnsub)liveRef.off('value',liveUnsub);clearInterval(clock);liveRef=null;liveUnsub=null;liveStroke=null;roomRef=null;roomData=null;roomCode=null;unsub=null;show('home')}
 async function leave(){if(roomRef&&myId){await roomRef.child('players/'+myId).remove().catch(()=>{});if(isHost)await roomRef.remove().catch(()=>{})}reset()}
-$('createBtn').onclick=()=>createRoom().catch(e=>alert(e.message));$('joinBtn').onclick=()=>joinRoom().catch(e=>alert(e.message));$('startBtn').onclick=startGame;$('sendBtn').onclick=sendMessage;$('chatInput').onkeydown=e=>{if(e.key==='Enter')sendMessage()};$('leaveLobby').onclick=leave;$('leaveGame').onclick=leave;$('copyCode').onclick=()=>navigator.clipboard.writeText(roomCode).then(()=>$('copyCode').textContent='Copiado!');
+$('createBtn').onclick=()=>{$('createRoomModal').classList.remove('hidden');$('newRoomCode').focus()};$('joinBtn').onclick=()=>{$('joinRoomModal').classList.remove('hidden');$('roomCode').focus()};$('cancelCreate').onclick=()=>$('createRoomModal').classList.add('hidden');$('cancelJoin').onclick=()=>$('joinRoomModal').classList.add('hidden');$('confirmCreate').onclick=()=>createRoom().then(()=>$('createRoomModal').classList.add('hidden')).catch(e=>alert(e.message));$('confirmJoin').onclick=()=>joinRoom().then(()=>$('joinRoomModal').classList.add('hidden')).catch(e=>alert(e.message));$('newRoomCode').addEventListener('keydown',e=>{if(e.key==='Enter')$('confirmCreate').click()});$('roomCode').addEventListener('keydown',e=>{if(e.key==='Enter')$('confirmJoin').click()});$('startBtn').onclick=startGame;$('sendBtn').onclick=sendMessage;$('chatInput').onkeydown=e=>{if(e.key==='Enter')sendMessage()};$('leaveLobby').onclick=leave;$('leaveGame').onclick=leave;$('copyCode').onclick=()=>navigator.clipboard.writeText(roomCode).then(()=>$('copyCode').textContent='Copiado!');
 </script></body></html>
