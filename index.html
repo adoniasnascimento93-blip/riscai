@@ -174,8 +174,9 @@ async function startRoomPresence(){
   stage='preparando caminho de presença';
   // Codifica os identificadores para garantir que nenhum caractere reservado
   // do Firebase seja interpretado como parte inválida do caminho.
-  const safeCode=encodeURIComponent(String(code));
-  const safeUid=encodeURIComponent(String(uid));
+  const safeSegment=value=>encodeURIComponent(String(value)).replace(/[.#$\[\]]/g,ch=>'%'+ch.charCodeAt(0).toString(16));
+  const safeCode=safeSegment(code);
+  const safeUid=safeSegment(uid);
   presenceRef=db.ref('roomPresence/'+safeCode+'/'+safeUid);
   presenceRootRef=db.ref('roomPresence/'+safeCode);
   const connectedRef=db.ref('.info/connected');
