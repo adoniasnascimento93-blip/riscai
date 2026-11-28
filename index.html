@@ -172,8 +172,12 @@ async function startRoomPresence(){
  if(!code||!uid)throw Error('Não foi possível identificar a sala ou o jogador. Atualize a página e tente novamente.');
  try{
   stage='preparando caminho de presença';
-  presenceRef=db.ref('roomPresence/'+code+'/'+uid);
-  presenceRootRef=db.ref('roomPresence/'+code);
+  // Codifica os identificadores para garantir que nenhum caractere reservado
+  // do Firebase seja interpretado como parte inválida do caminho.
+  const safeCode=encodeURIComponent(String(code));
+  const safeUid=encodeURIComponent(String(uid));
+  presenceRef=db.ref('roomPresence/'+safeCode+'/'+safeUid);
+  presenceRootRef=db.ref('roomPresence/'+safeCode);
   const connectedRef=db.ref('.info/connected');
   let registering=false;
   const register=async()=>{
