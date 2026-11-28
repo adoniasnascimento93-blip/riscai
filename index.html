@@ -143,7 +143,7 @@ async function cleanupExpiredRooms(){
  }
  for(const [code,metaValue] of Object.entries(metadata)){
   if(!rooms[code]||rooms[code]?.schemaVersion!==2){updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;continue}
-  const meta=metaValue||{},online=Object.keys(presence[code]||{});
+  const meta=metaValue||{},online=Object.values(presence[code]||{}).filter(v=>Number(v?.connectedAt||0)>now-45000);
   if(online.length){if(meta.emptySince)updates['roomMetadata/'+code+'/emptySince']=null;continue}
   if(!meta.emptySince){updates['roomMetadata/'+code+'/emptySince']=now;continue}
   if(now-Number(meta.emptySince)>=ROOM_EMPTY_TTL_MS){
@@ -158,7 +158,7 @@ async function cleanupExpiredRooms(){
 }
 async function roomIsAbandoned(code,data){
  const [metaSnap,presenceSnap]=await Promise.all([db.ref('roomMetadata/'+code).get(),db.ref('roomPresence/'+code).get()]);
- const meta=metaSnap.val()||{},online=Object.keys(presenceSnap.val()||{});
+ const meta=metaSnap.val()||{},online=Object.values(presenceSnap.val()||{}).filter(v=>Number(v?.connectedAt||0)>Date.now()-45000);
  if(online.length)return false;
  if(!meta.emptySince){await db.ref('roomMetadata/'+code+'/emptySince').set(Date.now());return false}
  return Date.now()-Number(meta.emptySince)>=ROOM_EMPTY_TTL_MS;
