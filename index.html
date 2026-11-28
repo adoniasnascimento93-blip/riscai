@@ -172,7 +172,7 @@ async function startRoomPresence(){
   // /.info/connected nem de onDisconnect(), evitando o caminho especial.
   const code=String(roomCode??'').trim();
   const uid=String(myId??'').trim();
-  const invalidKey=value=>!value||['.','#','
+  const invalidKey=value=>!value||Array.from('.#'+String.fromCharCode(36)+'[]/').some(ch=>value.includes(ch));
 
   if(invalidKey(code)||invalidKey(uid)){
     throw Error('Identificador inválido para presença. Sala: '+JSON.stringify(code)+'; jogador: '+JSON.stringify(uid));
