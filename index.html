@@ -134,25 +134,36 @@ async function releaseRoomSlot(code){
 }
 async function cleanupExpiredRooms(){
  const [roomsSnap,metaSnap,presenceSnap,slotsSnap]=await Promise.all([db.ref('rooms').get(),db.ref('roomMetadata').get(),db.ref('roomPresence').get(),db.ref('roomSlots').get()]);
- const rooms=roomsSnap.val()||{},metadata=metaSnap.val()||{},presence=presenceSnap.val()||{},slots=slotsSnap.val()||{},updates={},expired=[],now=Date.now();
- // Migração: remove somente salas do formato antigo; configurações e listas de palavras permanecem intactas.
- for(const code of Object.keys(rooms)){
-  if(rooms[code]?.schemaVersion!==2){
-   updates['rooms/'+code]=null;updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;updates['liveDrawings/'+code]=null;expired.push(code);
+ const rooms=roomsSnap.val()||{},metadata=metaSnap.val()||{},presence=presenceSnap.val()||{},slots=slotsSnap.val()||{},updates={},expired=new Set(),now=Date.now();
+ // Remove salas antigas incompatíveis e também salas abandonadas sem depender de uma nova contagem iniciada ao abrir o jogo.
+ for(const [code,data] of Object.entries(rooms)){
+  if(data?.schemaVersion!==2){
+   updates['rooms/'+code]=null;updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;updates['liveDrawings/'+code]=null;expired.add(code);continue;
+  }
+  const meta=metadata[code]||{};
+  const entries=Object.values(presence[code]||{});
+  const online=entries.filter(v=>Number(v?.connectedAt||0)>now-45000);
+  if(online.length){
+   if(meta.emptySince)updates['roomMetadata/'+code+'/emptySince']=null;
+   continue;
+  }
+  const lastPresence=entries.reduce((latest,v)=>Math.max(latest,Number(v?.connectedAt||0)),0);
+  const emptySince=Number(meta.emptySince||lastPresence||data.createdAt||now);
+  if(now-emptySince>=ROOM_EMPTY_TTL_MS){
+   updates['rooms/'+code]=null;updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;updates['liveDrawings/'+code]=null;expired.add(code);
+  }else if(!meta.emptySince){
+   updates['roomMetadata/'+code+'/emptySince']=emptySince;
+   if(meta.label===undefined)updates['roomMetadata/'+code+'/label']=data.roomName||'Sala';
   }
  }
- for(const [code,metaValue] of Object.entries(metadata)){
-  if(!rooms[code]||rooms[code]?.schemaVersion!==2){updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;continue}
-  const meta=metaValue||{},online=Object.values(presence[code]||{}).filter(v=>Number(v?.connectedAt||0)>now-45000);
-  if(online.length){if(meta.emptySince)updates['roomMetadata/'+code+'/emptySince']=null;continue}
-  if(!meta.emptySince){updates['roomMetadata/'+code+'/emptySince']=now;continue}
-  if(now-Number(meta.emptySince)>=ROOM_EMPTY_TTL_MS){
-   updates['rooms/'+code]=null;updates['roomMetadata/'+code]=null;updates['roomPresence/'+code]=null;updates['liveDrawings/'+code]=null;expired.push(code);
-  }
+ // Remove metadados órfãos e libera os espaços de salas removidas.
+ for(const code of Object.keys(metadata)){
+  if(!rooms[code]||expired.has(code))updates['roomMetadata/'+code]=null;
  }
- const removed=new Set(expired);
  const cleanSlots={};
- for(const [key,code] of Object.entries(slots)){if(!removed.has(code)&&rooms[code]?.schemaVersion===2)cleanSlots[key]=code}
+ for(const [key,code] of Object.entries(slots)){
+  if(!expired.has(code)&&rooms[code]?.schemaVersion===2)cleanSlots[key]=code;
+ }
  if(Object.keys(updates).length)await db.ref().update(updates);
  if(JSON.stringify(slots)!==JSON.stringify(cleanSlots))await db.ref('roomSlots').set(cleanSlots);
 }
