@@ -102,4 +102,38 @@ button,input,textarea{font:inherit}button{border:0;border-radius:12px;padding:12
  document.body.appendChild(script);
 })();
 </script>
+<script id="riscai-wake-lock">
+(function keepRiscaiScreenOn(w,d,n,now){
+ if(!n.wakeLock||typeof n.wakeLock.request!=='function')return;
+ let lock=null,pending=false,active=true,retryAt=0;
+ const foreground=()=>active&&d.visibilityState==='visible';
+ function release(){
+   const current=lock;lock=null;
+   if(current&&!current.released)current.release().catch(()=>{});
+ }
+ async function request(){
+   if(!foreground()||pending||(lock&&!lock.released)||now()<retryAt)return;
+   pending=true;
+   try{
+     const next=await n.wakeLock.request('screen');
+     if(!foreground()){
+       if(!next.released)await next.release().catch(()=>{});
+     }else if(!next.released){
+       lock=next;
+       next.addEventListener('release',()=>{if(lock===next)lock=null;},{once:true});
+     }
+   }catch(_){retryAt=now()+5000;}
+   finally{pending=false;}
+ }
+ d.addEventListener('visibilitychange',()=>{
+   if(!foreground()){release();return;}
+   retryAt=0;void request();
+ });
+ w.addEventListener('pagehide',()=>{active=false;release();});
+ w.addEventListener('pageshow',()=>{active=true;retryAt=0;void request();});
+ d.addEventListener('pointerup',request,{passive:true,capture:true});
+ d.addEventListener('keydown',request,{passive:true,capture:true});
+ void request();
+})(window,document,navigator,Date.now);
+</script>
 </body></html>
